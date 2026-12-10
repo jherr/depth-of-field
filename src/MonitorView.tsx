@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Box, Text, useColorModeValue } from "@chakra-ui/react";
+import { keyframes } from "@emotion/react";
 import { SUBJECTS } from "./PhotographyGraphic";
 import type { ScenePalette } from "./lighting";
 
@@ -12,6 +13,11 @@ const VB_H = 200;
 // are only a few pixels wide and aperture changes are hard to see. Scale the
 // drawn blur up so wide apertures give obvious bokeh and small ones stay crisp.
 const BOKEH_GAIN = 3;
+
+const flashAnim = keyframes`
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+`;
 const LIGHTS_HEIGHT = 90; // string lights ~2.3 m above the ground
 
 type Props = {
@@ -23,6 +29,10 @@ type Props = {
   /** Drag on the picture: subject should follow the pointer by (dx, dy)
    *  inches at the subject plane (+x right, +y down on screen). */
   onDragSubject?: (dxInches: number, dyInches: number) => void;
+  /** Ref to the monitor's <svg>, e.g. to capture a photo of it. */
+  svgRef?: React.RefObject<SVGSVGElement>;
+  /** Increment to play the shutter flash. */
+  flashKey?: number;
   sensorHeightMM: number;
   cocMM: number;
   subject: keyof typeof SUBJECTS;
@@ -50,6 +60,8 @@ export default function MonitorView({
   cameraHeightInInches,
   cameraOffsetInches = 0,
   onDragSubject,
+  svgRef: externalSvgRef,
+  flashKey = 0,
   sensorHeightMM,
   cocMM,
   subject,
@@ -161,7 +173,8 @@ export default function MonitorView({
   };
 
   // Drag the picture to move the subject around the frame.
-  const svgRef = useRef<SVGSVGElement>(null);
+  const innerSvgRef = useRef<SVGSVGElement>(null);
+  const svgRef = externalSvgRef ?? innerSvgRef;
   const dragRef = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (evt: React.PointerEvent<SVGSVGElement>) => {
     if (!onDragSubject) return;
@@ -205,6 +218,7 @@ export default function MonitorView({
         borderColor={frameBorder}
         shadow="md"
       >
+        <Box position="relative" borderRadius={4} overflow="hidden">
         <svg
           ref={svgRef}
           onPointerDown={onPointerDown}
@@ -390,6 +404,8 @@ export default function MonitorView({
               <rect x={0} y={0} width={VB_W} height={VB_H} filter="url(#mon-grain)" opacity={noise} style={{ mixBlendMode: "overlay" }} />
             )}
 
+            {/* On-screen overlays: shown on the monitor, left out of photos */}
+            <g data-hud="1">
             {/* Rule-of-thirds grid */}
             <g stroke="#fff" strokeOpacity={0.25} strokeWidth={0.4}>
               <line x1={VB_W / 3} y1={0} x2={VB_W / 3} y2={VB_H} />
@@ -457,8 +473,22 @@ export default function MonitorView({
                 {exposureDelta.toFixed(1)} EV
               </text>
             )}
+            </g>
           </g>
         </svg>
+        {flashKey > 0 && (
+          <Box
+            key={flashKey}
+            position="absolute"
+            inset={0}
+            bg="white"
+            pointerEvents="none"
+            opacity={0}
+            animation={`${flashAnim} 260ms ease-out`}
+            sx={{ "@media (prefers-reduced-motion: reduce)": { animation: "none" } }}
+          />
+        )}
+        </Box>
       </Box>
       <Text fontSize="xs" color={muted} mt={2} textAlign="center">
         {caption}

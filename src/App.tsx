@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import {
   Slider,
   SliderTrack,
@@ -35,6 +35,22 @@ import { DICT, LANGUAGES, fill, loadLang, saveLang, type Lang } from "./i18n";
 import PhotographyGraphic, { SUBJECTS } from "./PhotographyGraphic";
 import MonitorView from "./MonitorView";
 import Joystick from "./Joystick";
+import {
+  captureSvg,
+  deletePhoto,
+  loadPhotos,
+  newPhotoId,
+  playShutterSound,
+  savePhoto,
+  type Photo,
+} from "./photos";
+import {
+  PhotoViewer,
+  PhotosSection,
+  ShutterBar,
+  type PhotoItem,
+  type PhotoLabels,
+} from "./Photos";
 import {
   SCENES,
   SHUTTER_SPEEDS,
@@ -191,6 +207,15 @@ const COMMON_SETUPS: {
 
 const SYSTEMS = ["Metric", "Imperial"] as const;
 
+const SOUND_KEY = "dof-shutter-sound";
+function loadSoundPref() {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
 // Camera (lens) height above the ground, in inches.
 const CAMERA_HEIGHT_MIN = 6;
 const CAMERA_HEIGHT_MAX = 120;
@@ -212,6 +237,32 @@ function App() {
     CAMERA_HEIGHT_DEFAULT
   );
   const [cameraOffsetInches, setCameraOffsetInches] = useState(0);
+
+  // ── Photos taken with the shutter button
+  const monitorSvgRef = useRef<SVGSVGElement>(null);
+  const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [flashKey, setFlashKey] = useState(0);
+  const [shooting, setShooting] = useState(false);
+  const [shutterSound, setShutterSound] = useState(loadSoundPref);
+  useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
+    loadPhotos().then((list) => {
+      if (!alive) return;
+      const items = list.map((p) => {
+        const url = URL.createObjectURL(p.blob);
+        urls.push(url);
+        return { ...p, url };
+      });
+      // keep any shots taken while the store was loading
+      setPhotos((prev) => [...items, ...prev.filter((x) => !items.some((i) => i.id === x.id))]);
+    });
+    return () => {
+      alive = false;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
   // Move the camera by (dx right, dy up) inches, within its limits.
   const moveCamera = (dx: number, dy: number) => {
     if (dx)
@@ -474,6 +525,62 @@ const cropFactor = isCustomSensor
   const topBarBg = useColorModeValue("gray.50", "gray.900");
   const graphicTextColor = useColorModeValue("#1A202C", "#F7FAFC");
   const nativeSelectStyles = buildNativeSelectStyles(colorMode);
+
+  const photoLabels: PhotoLabels = {
+    photos: t.photos,
+    takePhoto: t.takePhoto,
+    noPhotos: t.noPhotos,
+    deletePhoto: t.deletePhoto,
+    confirmDelete: t.confirmDelete,
+    download: t.download,
+    close: t.close,
+    previous: t.previous,
+    next: t.next,
+    shutterSound: t.shutterSound,
+  };
+
+  const takePhoto = async () => {
+    const svg = monitorSvgRef.current;
+    if (!svg || shooting) return;
+    setShooting(true);
+    setFlashKey((k) => k + 1);
+    if (shutterSound) playShutterSound();
+    try {
+      const blob = await captureSvg(svg);
+      const photo: Photo = {
+        id: newPhotoId(),
+        createdAt: Date.now(),
+        blob,
+        meta: {
+          focalLength: Math.round(focalLengthInMillimeters),
+          aperture,
+          shutter: formatShutter(shutter),
+          iso: isoLabel,
+          distance: convertUnits(distanceToSubjectInInches, 0),
+          gear:
+            [camera && `${camera.brand} ${camera.model}`, lens && `${lens.maker} ${lens.name}`]
+              .filter(Boolean)
+              .join(" · ") || undefined,
+        },
+      };
+      setPhotos((prev) => [...prev, { ...photo, url: URL.createObjectURL(blob) }]);
+      await savePhoto(photo);
+    } catch (err) {
+      console.error("Could not take photo", err);
+    } finally {
+      setShooting(false);
+    }
+  };
+
+  const removePhoto = (id: string) => {
+    const idx = photos.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    URL.revokeObjectURL(photos[idx].url);
+    const rest = photos.filter((p) => p.id !== id);
+    setPhotos(rest);
+    setViewerIndex(rest.length ? Math.min(idx, rest.length - 1) : null);
+    void deletePhoto(id);
+  };
 
   const labelStyles = {
     mt: "2",
@@ -1094,6 +1201,22 @@ const cropFactor = isCustomSensor
           </Wrap>
         </Box>
 
+        <PhotosSection
+          id="photos"
+          photos={photos}
+          onOpen={setViewerIndex}
+          labels={photoLabels}
+        />
+        <PhotoViewer
+          photos={photos}
+          index={viewerIndex}
+          onIndex={setViewerIndex}
+          onClose={() => setViewerIndex(null)}
+          onDelete={removePhoto}
+          labels={photoLabels}
+          locale={lang}
+        />
+
         {/* GitHub Footer */}
         <Box pt={2} pb={6} textAlign="center">
           <Button
@@ -1129,6 +1252,8 @@ const cropFactor = isCustomSensor
           cameraHeightInInches={cameraHeightInInches}
           cameraOffsetInches={cameraOffsetInches}
           onDragSubject={(dx, dy) => moveCamera(-dx, dy)}
+          svgRef={monitorSvgRef}
+          flashKey={flashKey}
           sensorHeightMM={sensorHeight}
           cocMM={circleOfConfusionInMillimeters}
           subject={subject as keyof typeof SUBJECTS}
@@ -1147,6 +1272,26 @@ const cropFactor = isCustomSensor
           filterTag={filterTag}
           logView={isLog && !lutPreview}
           profileTag={isLog ? `${logProfile!.name}${lutPreview ? " + LUT" : ""}` : ""}
+        />
+
+        <ShutterBar
+          latest={photos[photos.length - 1]}
+          count={photos.length}
+          busy={shooting}
+          sound={shutterSound}
+          onToggleSound={() =>
+            setShutterSound((on) => {
+              try {
+                localStorage.setItem(SOUND_KEY, on ? "off" : "on");
+              } catch {
+                /* storage unavailable */
+              }
+              return !on;
+            })
+          }
+          onShoot={takePhoto}
+          onOpenLatest={() => photos.length && setViewerIndex(photos.length - 1)}
+          labels={photoLabels}
         />
 
         {/* Camera position joystick */}
