@@ -34,6 +34,7 @@ type Dict = {
   left: string;
   right: string;
   photos: string;
+  gallery: string;
   takePhoto: string;
   noPhotos: string;
   deletePhoto: string;
@@ -126,6 +127,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "links",
     right: "rechts",
     photos: "Fotos",
+    gallery: "Galerie",
     takePhoto: "Foto aufnehmen",
     noPhotos: "Noch keine Fotos. Drück den Auslöser unter dem Monitor.",
     deletePhoto: "Löschen",
@@ -236,6 +238,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "lijevo",
     right: "desno",
     photos: "Fotografije",
+    gallery: "Galerija",
     takePhoto: "Snimi fotografiju",
     noPhotos: "Još nema fotografija. Pritisni okidač ispod monitora.",
     deletePhoto: "Obriši",
@@ -345,6 +348,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "levo",
     right: "desno",
     photos: "Fotografije",
+    gallery: "Galerija",
     takePhoto: "Snimi fotografiju",
     noPhotos: "Još nema fotografija. Pritisni okidač ispod monitora.",
     deletePhoto: "Obriši",
@@ -454,6 +458,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "majtas",
     right: "djathtas",
     photos: "Fotot",
+    gallery: "Galeria",
     takePhoto: "Bëj foto",
     noPhotos: "Ende pa foto. Shtyp butonin e shkrepjes poshtë monitorit.",
     deletePhoto: "Fshi",
@@ -563,6 +568,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "left",
     right: "right",
     photos: "Photos",
+    gallery: "Gallery",
     takePhoto: "Take photo",
     noPhotos: "No photos yet. Press the shutter under the monitor to take one.",
     deletePhoto: "Delete",
@@ -657,6 +663,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "sol",
     right: "sağ",
     photos: "Fotoğraflar",
+    gallery: "Galeri",
     takePhoto: "Fotoğraf çek",
     noPhotos: "Henüz fotoğraf yok. Monitörün altındaki deklanşöre basın.",
     deletePhoto: "Sil",
@@ -766,6 +773,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "izquierda",
     right: "derecha",
     photos: "Fotos",
+    gallery: "Galería",
     takePhoto: "Hacer foto",
     noPhotos: "Aún no hay fotos. Pulsa el disparador bajo el monitor.",
     deletePhoto: "Eliminar",
@@ -875,6 +883,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "gauche",
     right: "droite",
     photos: "Photos",
+    gallery: "Galerie",
     takePhoto: "Prendre une photo",
     noPhotos: "Pas encore de photos. Appuyez sur le déclencheur sous l'écran.",
     deletePhoto: "Supprimer",
@@ -984,6 +993,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "влево",
     right: "вправо",
     photos: "Фото",
+    gallery: "Галерея",
     takePhoto: "Сделать снимок",
     noPhotos: "Пока нет снимков. Нажмите на спуск под монитором.",
     deletePhoto: "Удалить",
@@ -1093,6 +1103,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "左",
     right: "右",
     photos: "写真",
+    gallery: "ギャラリー",
     takePhoto: "撮影",
     noPhotos: "まだ写真はありません。モニター下のシャッターを押してください。",
     deletePhoto: "削除",
@@ -1201,6 +1212,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "左",
     right: "右",
     photos: "照片",
+    gallery: "相册",
     takePhoto: "拍照",
     noPhotos: "还没有照片。按下监视器下方的快门即可拍摄。",
     deletePhoto: "删除",
@@ -1310,6 +1322,7 @@ export const DICT: Record<Lang, Dict> = {
     left: "왼쪽",
     right: "오른쪽",
     photos: "사진",
+    gallery: "갤러리",
     takePhoto: "사진 찍기",
     noPhotos: "아직 사진이 없습니다. 모니터 아래 셔터를 누르세요.",
     deletePhoto: "삭제",

@@ -46,7 +46,7 @@ import {
 } from "./photos";
 import {
   PhotoViewer,
-  PhotosSection,
+  PhotoGallery,
   ShutterBar,
   type PhotoItem,
   type PhotoLabels,
@@ -233,6 +233,7 @@ function App() {
   const monitorSvgRef = useRef<SVGSVGElement>(null);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
   const [shooting, setShooting] = useState(false);
   const [shutterSound, setShutterSound] = useState(loadSoundPref);
@@ -481,6 +482,7 @@ const cropFactor = isCustomSensor
 
   const photoLabels: PhotoLabels = {
     photos: t.photos,
+    gallery: t.gallery,
     takePhoto: t.takePhoto,
     noPhotos: t.noPhotos,
     deletePhoto: t.deletePhoto,
@@ -1154,8 +1156,9 @@ const cropFactor = isCustomSensor
           </Wrap>
         </Box>
 
-        <PhotosSection
-          id="photos"
+        <PhotoGallery
+          isOpen={galleryOpen}
+          onClose={() => setGalleryOpen(false)}
           photos={photos}
           onOpen={setViewerIndex}
           labels={photoLabels}
@@ -1226,7 +1229,7 @@ const cropFactor = isCustomSensor
             })
           }
           onShoot={takePhoto}
-          onOpenLatest={() => photos.length && setViewerIndex(photos.length - 1)}
+          onOpenGallery={() => setGalleryOpen(true)}
           labels={photoLabels}
         />
 

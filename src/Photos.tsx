@@ -18,6 +18,7 @@ import {
   FiChevronLeft,
   FiChevronRight,
   FiDownload,
+  FiGrid,
   FiImage,
   FiTrash2,
   FiVolume2,
@@ -30,6 +31,7 @@ export type PhotoItem = Photo & { url: string };
 
 export type PhotoLabels = {
   photos: string;
+  gallery: string;
   takePhoto: string;
   noPhotos: string;
   deletePhoto: string;
@@ -62,7 +64,7 @@ export function ShutterBar({
   sound,
   onToggleSound,
   onShoot,
-  onOpenLatest,
+  onOpenGallery,
   labels,
 }: {
   latest?: PhotoItem;
@@ -71,7 +73,7 @@ export function ShutterBar({
   sound: boolean;
   onToggleSound: () => void;
   onShoot: () => void;
-  onOpenLatest: () => void;
+  onOpenGallery: () => void;
   labels: PhotoLabels;
 }) {
   const ring = useColorModeValue("gray.800", "gray.100");
@@ -79,12 +81,11 @@ export function ShutterBar({
   const muted = useColorModeValue("gray.500", "gray.400");
   return (
     <Flex mt={3} align="center" justify="space-between" px={2}>
-      <Tooltip label={labels.photos}>
+      <Tooltip label={labels.gallery}>
         <Box
           as="button"
-          aria-label={`${labels.photos} (${count})`}
-          onClick={onOpenLatest}
-          disabled={!latest}
+          aria-label={`${labels.gallery} (${count})`}
+          onClick={onOpenGallery}
           w="52px"
           h="52px"
           rounded="lg"
@@ -93,7 +94,8 @@ export function ShutterBar({
           borderColor={thumbBorder}
           bg="blackAlpha.200"
           position="relative"
-          cursor={latest ? "pointer" : "default"}
+          cursor="pointer"
+          _hover={{ borderColor: "blue.400" }}
           _focusVisible={{ outline: "2px solid", outlineColor: "blue.400" }}
         >
           {latest ? (
@@ -108,7 +110,20 @@ export function ShutterBar({
             />
           ) : (
             <Flex w="100%" h="100%" align="center" justify="center" color={muted}>
-              <FiImage />
+              <FiGrid size={20} />
+            </Flex>
+          )}
+          {latest && (
+            <Flex
+              position="absolute"
+              top="2px"
+              left="2px"
+              p="2px"
+              rounded="sm"
+              bg="blackAlpha.600"
+              color="white"
+            >
+              <FiGrid size={10} />
             </Flex>
           )}
           {count > 0 && (
@@ -167,71 +182,67 @@ export function ShutterBar({
   );
 }
 
-/** Grid of captured photos, newest first. */
-export function PhotosSection({
+/** Full-screen gallery grid of captured photos, newest first. */
+export function PhotoGallery({
+  isOpen,
+  onClose,
   photos,
   onOpen,
   labels,
-  id,
 }: {
+  isOpen: boolean;
+  onClose: () => void;
   photos: PhotoItem[];
   onOpen: (index: number) => void;
   labels: PhotoLabels;
-  id?: string;
 }) {
   const muted = useColorModeValue("gray.500", "gray.400");
   const border = useColorModeValue("gray.200", "gray.700");
   return (
-    <Box id={id} px={6} pt={8}>
-      <Text
-        fontSize="xs"
-        fontWeight="semibold"
-        color={muted}
-        textTransform="uppercase"
-        letterSpacing="wider"
-        mb={3}
-        textAlign="center"
-      >
-        {labels.photos} {photos.length > 0 && `(${photos.length})`}
-      </Text>
-      {photos.length === 0 ? (
-        <Flex
-          direction="column"
-          align="center"
-          gap={2}
-          py={8}
-          border="1px dashed"
-          borderColor={border}
-          rounded="lg"
-          color={muted}
-        >
-          <FiImage size={24} />
-          <Text fontSize="sm">{labels.noPhotos}</Text>
+    <Modal isOpen={isOpen} onClose={onClose} size="full" motionPreset="slideInBottom">
+      <ModalOverlay />
+      <ModalContent m={0} rounded={0}>
+        <Flex direction="column" h="100dvh">
+          <Flex align="center" justify="space-between" px={3} py={2} borderBottom="1px" borderColor={border}>
+            <Box w="40px" />
+            <Text fontWeight="semibold">
+              {labels.gallery} {photos.length > 0 && `(${photos.length})`}
+            </Text>
+            <IconButton aria-label={labels.close} icon={<FiX />} variant="ghost" onClick={onClose} />
+          </Flex>
+          <Box flex="1" minH={0} overflowY="auto" p={{ base: 1, md: 3 }}>
+            {photos.length === 0 ? (
+              <Flex direction="column" align="center" justify="center" gap={2} h="100%" color={muted} textAlign="center" px={6}>
+                <FiImage size={32} />
+                <Text fontSize="sm">{labels.noPhotos}</Text>
+              </Flex>
+            ) : (
+              <SimpleGrid columns={{ base: 3, md: 4, lg: 6 }} spacing={{ base: 1, md: 2 }}>
+                {[...photos].reverse().map((p) => {
+                  const index = photos.indexOf(p);
+                  return (
+                    <Box
+                      key={p.id}
+                      as="button"
+                      onClick={() => onOpen(index)}
+                      aria-label={new Date(p.createdAt).toLocaleString()}
+                      rounded={{ base: 0, md: "md" }}
+                      overflow="hidden"
+                      bg="black"
+                      style={{ aspectRatio: "3 / 2" }}
+                      _hover={{ opacity: 0.85 }}
+                      _focusVisible={{ outline: "2px solid", outlineColor: "blue.400" }}
+                    >
+                      <Image src={p.url} alt="" w="100%" h="100%" objectFit="cover" />
+                    </Box>
+                  );
+                })}
+              </SimpleGrid>
+            )}
+          </Box>
         </Flex>
-      ) : (
-        <SimpleGrid columns={{ base: 3, md: 4, xl: 5 }} spacing={2}>
-          {[...photos].reverse().map((p) => {
-            const index = photos.indexOf(p);
-            return (
-              <Box
-                key={p.id}
-                as="button"
-                onClick={() => onOpen(index)}
-                aria-label={new Date(p.createdAt).toLocaleString()}
-                rounded="md"
-                overflow="hidden"
-                bg="black"
-                style={{ aspectRatio: "3 / 2" }}
-                _hover={{ opacity: 0.85 }}
-                _focusVisible={{ outline: "2px solid", outlineColor: "blue.400" }}
-              >
-                <Image src={p.url} alt="" w="100%" h="100%" objectFit="cover" />
-              </Box>
-            );
-          })}
-        </SimpleGrid>
-      )}
-    </Box>
+      </ModalContent>
+    </Modal>
   );
 }
 
