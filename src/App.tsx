@@ -25,7 +25,7 @@ import {
   Tooltip,
   Checkbox,
 } from "@chakra-ui/react";
-import { TbRuler, TbAperture, TbZoomIn, TbUser } from "react-icons/tb";
+import { TbRuler, TbAperture, TbZoomIn, TbUser, TbArrowsVertical } from "react-icons/tb";
 import { FiGithub, FiCamera, FiSun, FiMoon } from "react-icons/fi";
 import { toImperial, toMetric } from "./utils/units";
 import { buildNativeSelectStyles } from "./selectStyles";
@@ -197,6 +197,7 @@ function clamp(value: number, min: number, max: number) {
 function App() {
   const [distanceToSubjectInInches, setDistanceToSubjectInInches] =
     useState(72);
+  const [cameraHeightInInches, setCameraHeightInInches] = useState(60);
   const [focalLengthInMillimeters, setFocalLengthInMillimeters] = useState(50);
   const [aperture, setAperture] = useState(1.8);
   const [subject, setSubject] = useState("Human");
@@ -455,6 +456,11 @@ const cropFactor = isCustomSensor
     fontSize: "sm",
   };
 
+  const cameraHeightMarks =
+    system === "Imperial"
+      ? [24, 48, 72, 96, 120].map((v) => ({ value: v, label: `${v / 12}'` }))
+      : [1, 2, 3].map((m) => ({ value: m * 39.3701, label: `${m}m` }));
+
   const distanceMarks = useMemo(() => {
     if (system === "Imperial") {
       return new Array(Math.floor(farDistanceInInches / 24) + 1)
@@ -532,6 +538,7 @@ const cropFactor = isCustomSensor
           aperture={aperture}
           system={system}
           verticalFieldOfView={verticalFieldOfView}
+          cameraHeight={cameraHeightInInches}
           textColor={graphicTextColor}
           onChangeDistance={(val) => setDistanceToSubjectInInches(val)}
         />
@@ -749,6 +756,44 @@ const cropFactor = isCustomSensor
                 step={1}
               >
                 {distanceMarks.map(({ label, value }) => (
+                  <SliderMark key={value} value={value} {...labelStyles}>
+                    {label}
+                  </SliderMark>
+                ))}
+                <SliderTrack>
+                  <SliderFilledTrack />
+                </SliderTrack>
+                <SliderThumb />
+              </Slider>
+            </Box>
+          </Flex>
+        </Box>
+
+        {/* Camera Height */}
+        <Box pt={6}>
+          <Flex gap={2} align="center">
+            <Flex w="20%" justify="flex-end" align="center" gap={1.5} direction="column">
+              <Flex align="center" gap={1.5}>
+                <Icon as={TbArrowsVertical} boxSize={4} color={mutedText} />
+                <Text fontSize="sm" textAlign="right">
+                  {t.cameraHeight} ({system === "Imperial" ? "ft" : "m"})
+                </Text>
+              </Flex>
+              <Text display={{ base: "block", xl: "none" }} fontSize="xs" color={mutedText}>
+                {convertUnits(cameraHeightInInches, 1)}
+              </Text>
+            </Flex>
+            <Box flexGrow={1}>
+              <Slider
+                aria-label="camera height"
+                colorScheme="blue"
+                value={cameraHeightInInches}
+                onChange={(val: number) => setCameraHeightInInches(val)}
+                min={6}
+                max={120}
+                step={1}
+              >
+                {cameraHeightMarks.map(({ label, value }) => (
                   <SliderMark key={value} value={value} {...labelStyles}>
                     {label}
                   </SliderMark>
@@ -1053,6 +1098,7 @@ const cropFactor = isCustomSensor
           focalLength={focalLengthInMillimeters}
           aperture={aperture}
           distanceInInches={distanceToSubjectInInches}
+          cameraHeightInInches={cameraHeightInInches}
           sensorHeightMM={sensorHeight}
           cocMM={circleOfConfusionInMillimeters}
           subject={subject as keyof typeof SUBJECTS}

@@ -27,6 +27,7 @@ type Dict = {
   Metric: string;
   Imperial: string;
   distance: string;
+  cameraHeight: string;
   focalLength: string;
   fullFrameEq: string;
   aperture: string;
@@ -103,6 +104,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metrisch",
     Imperial: "Imperial",
     distance: "Abstand",
+    cameraHeight: "Kamerahöhe",
     focalLength: "Brennweite",
     fullFrameEq: "≈ {x} mm Kleinbild-Äquivalent",
     aperture: "Blende",
@@ -197,6 +199,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metrički",
     Imperial: "Imperijalni",
     distance: "Udaljenost",
+    cameraHeight: "Visina kamere",
     focalLength: "Žarišna daljina",
     fullFrameEq: "≈ {x} mm ekvivalent punog formata",
     aperture: "Blenda",
@@ -290,6 +293,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metrički",
     Imperial: "Imperijalni",
     distance: "Udaljenost",
+    cameraHeight: "Visina kamere",
     focalLength: "Žižna daljina",
     fullFrameEq: "≈ {x} mm ekvivalent punog formata",
     aperture: "Blenda",
@@ -383,6 +387,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metrike",
     Imperial: "Imperiale",
     distance: "Distanca",
+    cameraHeight: "Lartësia e kamerës",
     focalLength: "Gjatësia fokale",
     fullFrameEq: "≈ {x} mm ekuivalent i formatit të plotë",
     aperture: "Diafragma",
@@ -476,6 +481,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metric",
     Imperial: "Imperial",
     distance: "Distance",
+    cameraHeight: "Camera height",
     focalLength: "Focal Length",
     fullFrameEq: "≈ {x}mm full-frame equivalent",
     aperture: "Aperture",
@@ -554,6 +560,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Metrik",
     Imperial: "İngiliz",
     distance: "Mesafe",
+    cameraHeight: "Kamera yüksekliği",
     focalLength: "Odak uzaklığı",
     fullFrameEq: "≈ {x} mm tam kare karşılığı",
     aperture: "Diyafram",
@@ -647,6 +654,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Métrico",
     Imperial: "Imperial",
     distance: "Distancia",
+    cameraHeight: "Altura de cámara",
     focalLength: "Distancia focal",
     fullFrameEq: "≈ {x} mm equivalente full frame",
     aperture: "Apertura",
@@ -740,6 +748,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Métrique",
     Imperial: "Impérial",
     distance: "Distance",
+    cameraHeight: "Hauteur de caméra",
     focalLength: "Focale",
     fullFrameEq: "≈ {x} mm équivalent plein format",
     aperture: "Ouverture",
@@ -833,6 +842,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "Метрические",
     Imperial: "Имперские",
     distance: "Расстояние",
+    cameraHeight: "Высота камеры",
     focalLength: "Фокусное расстояние",
     fullFrameEq: "≈ {x} мм в эквиваленте полного кадра",
     aperture: "Диафрагма",
@@ -926,6 +936,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "メートル法",
     Imperial: "ヤード・ポンド法",
     distance: "距離",
+    cameraHeight: "カメラの高さ",
     focalLength: "焦点距離",
     fullFrameEq: "≈ フルサイズ換算 {x} mm",
     aperture: "絞り",
@@ -1018,6 +1029,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "公制",
     Imperial: "英制",
     distance: "距离",
+    cameraHeight: "相机高度",
     focalLength: "焦距",
     fullFrameEq: "≈ 等效全画幅 {x} mm",
     aperture: "光圈",
@@ -1111,6 +1123,7 @@ export const DICT: Record<Lang, Dict> = {
     Metric: "미터법",
     Imperial: "야드파운드법",
     distance: "거리",
+    cameraHeight: "카메라 높이",
     focalLength: "초점 거리",
     fullFrameEq: "≈ 풀프레임 환산 {x} mm",
     aperture: "조리개",

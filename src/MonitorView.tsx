@@ -8,12 +8,13 @@ import type { ScenePalette } from "./lighting";
 
 const VB_W = 300;
 const VB_H = 200;
-const EYE_HEIGHT = 60; // camera held at ~1.5 m
+const LIGHTS_HEIGHT = 90; // string lights ~2.3 m above the ground
 
 type Props = {
   focalLength: number; // mm
   aperture: number;
   distanceInInches: number;
+  cameraHeightInInches: number; // lens height above the ground (camera kept level)
   sensorHeightMM: number;
   cocMM: number;
   subject: keyof typeof SUBJECTS;
@@ -38,6 +39,7 @@ export default function MonitorView({
   focalLength,
   aperture,
   distanceInInches,
+  cameraHeightInInches,
   sensorHeightMM,
   cocMM,
   subject,
@@ -89,6 +91,10 @@ export default function MonitorView({
   const hillsDist = 4000;
   const branchDist = Math.max(d * 0.4, 14);
 
+  // World y is measured downward from the lens axis, so the ground sits at
+  // +groundY. A level camera keeps the horizon at frame centre.
+  const groundY = cameraHeightInInches;
+
   const SubjectGraphic = SUBJECTS[subject].graphic;
   const subjRef = useRef<SVGGElement>(null);
   const [bbox, setBbox] = useState({ x: -20, y: 0, w: 40, h: 72 });
@@ -120,13 +126,13 @@ export default function MonitorView({
   const step = Math.max(14, lightsHalfW / 30);
   for (let x = -lightsHalfW; x <= lightsHalfW && lights.length < 160; x += step) {
     const sag = 10 * Math.cos((x / 110) * Math.PI);
-    lights.push({ x, y: -30 + sag });
+    lights.push({ x, y: groundY - LIGHTS_HEIGHT + sag });
   }
 
   const subjectBlur = stdDev(d);
   const focusBox = {
     x: VB_W / 2 - (bbox.w * scaleAt(d)) / 2 - 4,
-    y: VB_H / 2 + (EYE_HEIGHT - bbox.h) * scaleAt(d) - 4,
+    y: VB_H / 2 + (groundY - bbox.h) * scaleAt(d) - 4,
     w: bbox.w * scaleAt(d) + 8,
     h: bbox.h * scaleAt(d) * 0.35 + 8,
   };
@@ -263,7 +269,7 @@ export default function MonitorView({
                       <rect
                         key={i}
                         x={x - 35}
-                        y={EYE_HEIGHT - 300}
+                        y={groundY - 300}
                         width={36}
                         height={300}
                         fill={P.trees[i % 3]}
@@ -272,7 +278,7 @@ export default function MonitorView({
                   : trees.map((x, i) => {
                       const h = 150 + ((i * 37) % 60);
                       return (
-                        <g key={i} transform={`translate(${x} ${EYE_HEIGHT})`}>
+                        <g key={i} transform={`translate(${x} ${groundY})`}>
                           <rect x={-5} y={-h * 0.45} width={10} height={h * 0.45} fill={P.trunk} />
                           <ellipse cx={0} cy={-h * 0.62} rx={38 + (i % 3) * 6} ry={h * 0.32} fill={P.trees[i % 3]} />
                         </g>
@@ -300,7 +306,7 @@ export default function MonitorView({
             <g filter="url(#mon-b-subj)">
               <g transform={layer(d)}>
                 <g
-                  transform={`translate(${-(bbox.x + bbox.w / 2)} ${EYE_HEIGHT - (bbox.y + bbox.h)})`}
+                  transform={`translate(${-(bbox.x + bbox.w / 2)} ${groundY - (bbox.y + bbox.h)})`}
                   fill="#2d2a32"
                 >
                   <g ref={subjRef}>
