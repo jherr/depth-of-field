@@ -190,6 +190,10 @@ const COMMON_SETUPS: {
 
 const SYSTEMS = ["Metric", "Imperial"] as const;
 
+// Camera (lens) height above the ground, in inches.
+const CAMERA_HEIGHT_MIN = 6;
+const CAMERA_HEIGHT_MAX = 120;
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
@@ -539,6 +543,9 @@ const cropFactor = isCustomSensor
           system={system}
           verticalFieldOfView={verticalFieldOfView}
           cameraHeight={cameraHeightInInches}
+          minCameraHeight={CAMERA_HEIGHT_MIN}
+          maxCameraHeight={CAMERA_HEIGHT_MAX}
+          onChangeCameraHeight={setCameraHeightInInches}
           textColor={graphicTextColor}
           onChangeDistance={(val) => setDistanceToSubjectInInches(val)}
         />
@@ -789,8 +796,8 @@ const cropFactor = isCustomSensor
                 colorScheme="blue"
                 value={cameraHeightInInches}
                 onChange={(val: number) => setCameraHeightInInches(val)}
-                min={6}
-                max={120}
+                min={CAMERA_HEIGHT_MIN}
+                max={CAMERA_HEIGHT_MAX}
                 step={1}
               >
                 {cameraHeightMarks.map(({ label, value }) => (

@@ -142,8 +142,11 @@ export default function PhotographyGraphic({
   system,
   verticalFieldOfView,
   cameraHeight = 60,
+  minCameraHeight = 6,
+  maxCameraHeight = 120,
   textColor,
   onChangeDistance,
+  onChangeCameraHeight,
 }: {
   distanceToSubjectInInches: number;
   nearFocalPointInInches: number;
@@ -154,30 +157,46 @@ export default function PhotographyGraphic({
   system: string;
   verticalFieldOfView: number;
   cameraHeight?: number; // lens height above the ground, inches
+  minCameraHeight?: number;
+  maxCameraHeight?: number;
   textColor?: string;
   subject: keyof typeof SUBJECTS;
   onChangeDistance?: (distance: number) => void;
+  onChangeCameraHeight?: (height: number) => void;
 }) {
   const convertUnits = system === "Imperial" ? toImperial : toMetric;
 
   const svgRef = useRef<SVGSVGElement>(null);
-  const mouseDownRef = useRef(false);
-  function onMouseDown() {
-    mouseDownRef.current = true;
-  }
-  function onMouseUp() {
-    mouseDownRef.current = false;
-  }
-  function onMouseMove(evt: React.MouseEvent<SVGSVGElement, MouseEvent>) {
-    if (mouseDownRef.current) {
-      const pt = svgRef.current!.createSVGPoint(); // Created once for document
+  // Which handle is being dragged: the subject distance (anywhere in the
+  // diagram) or the camera height (the tripod-mounted camera).
+  const dragRef = useRef<null | "distance" | "camera">(null);
 
-      pt.x = evt.clientX;
-      pt.y = evt.clientY;
-
-      const cursorpt = pt.matrixTransform(
-        svgRef.current!.getScreenCTM()!.inverse()
+  function toSvgPoint(evt: React.PointerEvent) {
+    const pt = svgRef.current!.createSVGPoint();
+    pt.x = evt.clientX;
+    pt.y = evt.clientY;
+    return pt.matrixTransform(svgRef.current!.getScreenCTM()!.inverse());
+  }
+  function onPointerDown(evt: React.PointerEvent<SVGSVGElement>) {
+    dragRef.current ??= "distance";
+    svgRef.current?.setPointerCapture?.(evt.pointerId);
+  }
+  function onCameraPointerDown() {
+    if (onChangeCameraHeight) dragRef.current = "camera";
+  }
+  function endDrag(evt: React.PointerEvent<SVGSVGElement>) {
+    dragRef.current = null;
+    svgRef.current?.releasePointerCapture?.(evt.pointerId);
+  }
+  function onPointerMove(evt: React.PointerEvent<SVGSVGElement>) {
+    if (!dragRef.current) return;
+    const cursorpt = toSvgPoint(evt);
+    if (dragRef.current === "camera") {
+      const h = Math.round(height - cursorpt.y);
+      onChangeCameraHeight?.(
+        Math.max(minCameraHeight, Math.min(maxCameraHeight, h))
       );
+    } else {
       const x = Math.max(5, Math.min(farDistanceInInches, cursorpt.x));
       onChangeDistance?.(x);
     }
@@ -187,7 +206,9 @@ export default function PhotographyGraphic({
   const height = SUBJECTS[subject].height;
   // y grows downward; the ground is at y = height.
   const lensY = height - cameraHeight;
-  const top = Math.min(0, lensY - 8);
+  // Reserve room for the camera's full height range so the diagram keeps the
+  // same scale (and stays under the cursor) while the camera is dragged.
+  const top = Math.min(0, lensY - 8, height - maxCameraHeight - 8);
   const textFill = textColor ?? "currentColor";
   const clippedTextFill = "#1A202C";
   const shouldShowVerticalLabels =
@@ -233,12 +254,13 @@ export default function PhotographyGraphic({
   return (
     <svg
       ref={svgRef}
-      onMouseDown={onMouseDown}
-      onMouseUp={onMouseUp}
-      onMouseMove={onMouseMove}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={`-43.5 ${top} ${farDistanceInInches} ${height + 12 - top}`}
-      style={{ width: "100%", height: "auto", color: textColor }}
+      style={{ width: "100%", height: "auto", color: textColor, userSelect: "none" }}
     >
       <defs>
         <style>
@@ -273,7 +295,22 @@ export default function PhotographyGraphic({
         strokeWidth={0.2}
       />
 
-      {/* Camera on a tripod at the chosen height */}
+      {/* Camera on a tripod at the chosen height (drag to raise/lower) */}
+      <g
+        onPointerDown={onCameraPointerDown}
+        style={{
+          cursor: onChangeCameraHeight ? "ns-resize" : undefined,
+          touchAction: "none",
+        }}
+      >
+      {onChangeCameraHeight && <title>Drag to change camera height</title>}
+      <rect
+        x={-14}
+        y={lensY - 6}
+        width={16}
+        height={height - lensY + 6}
+        fill="transparent"
+      />
       <g stroke="currentColor" strokeWidth={0.6} strokeLinecap="round">
         <line x1={-6} y1={tripodApex} x2={-6 - legSpread} y2={height} />
         <line x1={-6} y1={tripodApex} x2={-6} y2={height} />
@@ -283,6 +320,7 @@ export default function PhotographyGraphic({
         <rect x={-10} y={lensY - 3} width={7} height={6} rx={0.8} />
         <rect x={-8.5} y={lensY - 4.2} width={3} height={1.4} rx={0.3} />
         <rect x={-3.2} y={lensY - 2.2} width={3.2} height={4.4} rx={0.4} />
+      </g>
       </g>
 
       <line
