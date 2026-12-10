@@ -34,6 +34,7 @@ import { DICT, LANGUAGES, fill, loadLang, saveLang, type Lang } from "./i18n";
 
 import PhotographyGraphic, { SUBJECTS } from "./PhotographyGraphic";
 import MonitorView from "./MonitorView";
+import Joystick from "./Joystick";
 import {
   SCENES,
   SHUTTER_SPEEDS,
@@ -193,6 +194,12 @@ const SYSTEMS = ["Metric", "Imperial"] as const;
 // Camera (lens) height above the ground, in inches.
 const CAMERA_HEIGHT_MIN = 6;
 const CAMERA_HEIGHT_MAX = 120;
+const CAMERA_HEIGHT_DEFAULT = 60;
+// Sideways camera position (truck), in inches; + = to the right.
+const CAMERA_OFFSET_MAX = 120;
+// Joystick speed at full deflection, in frame-heights (at the subject) per
+// second, so the subject crosses the frame at the same pace for any lens.
+const JOYSTICK_FRAMES_PER_SEC = 0.6;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
@@ -201,7 +208,21 @@ function clamp(value: number, min: number, max: number) {
 function App() {
   const [distanceToSubjectInInches, setDistanceToSubjectInInches] =
     useState(72);
-  const [cameraHeightInInches, setCameraHeightInInches] = useState(60);
+  const [cameraHeightInInches, setCameraHeightInInches] = useState(
+    CAMERA_HEIGHT_DEFAULT
+  );
+  const [cameraOffsetInches, setCameraOffsetInches] = useState(0);
+  // Move the camera by (dx right, dy up) inches, within its limits.
+  const moveCamera = (dx: number, dy: number) => {
+    if (dx)
+      setCameraOffsetInches((v) =>
+        clamp(v + dx, -CAMERA_OFFSET_MAX, CAMERA_OFFSET_MAX)
+      );
+    if (dy)
+      setCameraHeightInInches((v) =>
+        clamp(v + dy, CAMERA_HEIGHT_MIN, CAMERA_HEIGHT_MAX)
+      );
+  };
   const [focalLengthInMillimeters, setFocalLengthInMillimeters] = useState(50);
   const [aperture, setAperture] = useState(1.8);
   const [subject, setSubject] = useState("Human");
@@ -1106,6 +1127,8 @@ const cropFactor = isCustomSensor
           aperture={aperture}
           distanceInInches={distanceToSubjectInInches}
           cameraHeightInInches={cameraHeightInInches}
+          cameraOffsetInches={cameraOffsetInches}
+          onDragSubject={(dx, dy) => moveCamera(-dx, dy)}
           sensorHeightMM={sensorHeight}
           cocMM={circleOfConfusionInMillimeters}
           subject={subject as keyof typeof SUBJECTS}
@@ -1125,6 +1148,54 @@ const cropFactor = isCustomSensor
           logView={isLog && !lutPreview}
           profileTag={isLog ? `${logProfile!.name}${lutPreview ? " + LUT" : ""}` : ""}
         />
+
+        {/* Camera position joystick */}
+        <Flex mt={4} gap={4} align="center" bg={cardBg} border="1px" borderColor={borderColor} rounded="lg" p={3}>
+          <Joystick
+            label={t.cameraPosition}
+            onMove={(x, y, dt) => {
+              // squared response: small pushes give fine control
+              const frameH =
+                (distanceToSubjectInInches * sensorHeight) /
+                focalLengthInMillimeters;
+              const v =
+                clamp(frameH * JOYSTICK_FRAMES_PER_SEC, 2, 60) *
+                Math.hypot(x, y) *
+                dt;
+              moveCamera(x * v, y * v);
+            }}
+          />
+          <Box flex="1" minW={0}>
+            <Text fontSize="xs" fontWeight="semibold" color={mutedText} textTransform="uppercase" letterSpacing="wider" mb={1}>
+              {t.cameraPosition}
+            </Text>
+            <Text fontSize="sm">
+              ↔{" "}
+              {Math.round(cameraOffsetInches) === 0
+                ? "0"
+                : `${convertUnits(Math.abs(cameraOffsetInches), 0)} ${
+                    cameraOffsetInches < 0 ? t.left : t.right
+                  }`}
+            </Text>
+            <Text fontSize="sm">
+              ↕ {convertUnits(cameraHeightInInches, 0)}
+            </Text>
+            <Text fontSize="xs" color={mutedText} mt={1}>
+              {t.panHint}
+            </Text>
+            <Button
+              size="xs"
+              variant="outline"
+              mt={2}
+              onClick={() => {
+                setCameraOffsetInches(0);
+                setCameraHeightInInches(CAMERA_HEIGHT_DEFAULT);
+              }}
+            >
+              {t.centre}
+            </Button>
+          </Box>
+        </Flex>
 
         {/* Light & exposure controls */}
         <Box mt={4} bg={cardBg} border="1px" borderColor={borderColor} rounded="lg" p={3}>

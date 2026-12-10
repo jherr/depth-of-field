@@ -19,6 +19,10 @@ type Props = {
   aperture: number;
   distanceInInches: number;
   cameraHeightInInches: number; // lens height above the ground (camera kept level)
+  cameraOffsetInches?: number; // sideways camera position, + = to the right
+  /** Drag on the picture: subject should follow the pointer by (dx, dy)
+   *  inches at the subject plane (+x right, +y down on screen). */
+  onDragSubject?: (dxInches: number, dyInches: number) => void;
   sensorHeightMM: number;
   cocMM: number;
   subject: keyof typeof SUBJECTS;
@@ -44,6 +48,8 @@ export default function MonitorView({
   aperture,
   distanceInInches,
   cameraHeightInInches,
+  cameraOffsetInches = 0,
+  onDragSubject,
   sensorHeightMM,
   cocMM,
   subject,
@@ -98,6 +104,10 @@ export default function MonitorView({
   // World y is measured downward from the lens axis, so the ground sits at
   // +groundY. A level camera keeps the horizon at frame centre.
   const groundY = cameraHeightInInches;
+  // The camera trucks sideways; the scene shifts the opposite way. World x
+  // is measured from the camera's starting line, so objects keep their place.
+  const camX = cameraOffsetInches;
+  const posMod = (n: number, m: number) => ((n % m) + m) % m;
 
   const SubjectGraphic = SUBJECTS[subject].graphic;
   const subjRef = useRef<SVGGElement>(null);
@@ -113,32 +123,62 @@ export default function MonitorView({
   }, [subject]);
 
   const layer = (dist: number) =>
-    `translate(${VB_W / 2} ${VB_H / 2}) scale(${scaleAt(dist)})`;
+    `translate(${VB_W / 2 - camX * scaleAt(dist)} ${VB_H / 2}) scale(${scaleAt(dist)})`;
   const stdDev = (dist: number) => blurAt(dist) / 2;
 
   // Trees across the frame
   const treeHalfW = halfWidthAt(treesDist) + 80;
-  const trees: number[] = [];
-  for (let x = -treeHalfW; x <= treeHalfW && trees.length < 60; x += 70)
-    trees.push(x);
+  const trees: { x: number; k: number }[] = [];
+  for (
+    let k = Math.floor((camX - treeHalfW) / 70);
+    k * 70 <= camX + treeHalfW && trees.length < 60;
+    k++
+  )
+    trees.push({ x: k * 70, k: posMod(k, 3) });
 
   // String lights: bokeh discs drawn directly (radius grows with blur)
   const lightsHalfW = halfWidthAt(lightsDist) + 20;
   const lightScale = scaleAt(lightsDist);
   const lightBlur = blurAt(lightsDist);
-  const lights: { x: number; y: number }[] = [];
+  const lights: { x: number; y: number; k: number }[] = [];
   const step = Math.max(14, lightsHalfW / 30);
-  for (let x = -lightsHalfW; x <= lightsHalfW && lights.length < 160; x += step) {
+  for (
+    let k = Math.floor((camX - lightsHalfW) / step);
+    k * step <= camX + lightsHalfW && lights.length < 160;
+    k++
+  ) {
+    const x = k * step;
     const sag = 10 * Math.cos((x / 110) * Math.PI);
-    lights.push({ x, y: groundY - LIGHTS_HEIGHT + sag });
+    lights.push({ x, y: groundY - LIGHTS_HEIGHT + sag, k });
   }
 
   const subjectBlur = stdDev(d);
   const focusBox = {
-    x: VB_W / 2 - (bbox.w * scaleAt(d)) / 2 - 4,
+    x: VB_W / 2 - (camX + bbox.w / 2) * scaleAt(d) - 4,
     y: VB_H / 2 + (groundY - bbox.h) * scaleAt(d) - 4,
     w: bbox.w * scaleAt(d) + 8,
     h: bbox.h * scaleAt(d) * 0.35 + 8,
+  };
+
+  // Drag the picture to move the subject around the frame.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const onPointerDown = (evt: React.PointerEvent<SVGSVGElement>) => {
+    if (!onDragSubject) return;
+    dragRef.current = { x: evt.clientX, y: evt.clientY };
+    svgRef.current?.setPointerCapture?.(evt.pointerId);
+  };
+  const onPointerMove = (evt: React.PointerEvent<SVGSVGElement>) => {
+    const start = dragRef.current;
+    if (!start || !svgRef.current) return;
+    const vbPerPx = VB_W / svgRef.current.getBoundingClientRect().width;
+    const k = vbPerPx / scaleAt(d); // screen px -> inches at the subject plane
+    onDragSubject?.((evt.clientX - start.x) * k, (evt.clientY - start.y) * k);
+    dragRef.current = { x: evt.clientX, y: evt.clientY };
+  };
+  const endDrag = (evt: React.PointerEvent<SVGSVGElement>) => {
+    dragRef.current = null;
+    svgRef.current?.releasePointerCapture?.(evt.pointerId);
   };
 
   const frameBorder = useColorModeValue("gray.300", "gray.600");
@@ -166,8 +206,21 @@ export default function MonitorView({
         shadow="md"
       >
         <svg
+          ref={svgRef}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           viewBox={`0 0 ${VB_W} ${VB_H}`}
-          style={{ width: "100%", height: "auto", display: "block", borderRadius: 4 }}
+          style={{
+            width: "100%",
+            height: "auto",
+            display: "block",
+            borderRadius: 4,
+            cursor: onDragSubject ? "move" : undefined,
+            touchAction: onDragSubject ? "none" : undefined,
+            userSelect: "none",
+          }}
           role="img"
           aria-label={title}
         >
@@ -269,20 +322,20 @@ export default function MonitorView({
             <g filter="url(#mon-b-trees)">
               <g transform={layer(treesDist)}>
                 {P.indoor
-                  ? trees.map((x, i) => (
+                  ? trees.map(({ x, k }) => (
                       <rect
-                        key={i}
+                        key={x}
                         x={x - 35}
                         y={groundY - 300}
                         width={36}
                         height={300}
-                        fill={P.trees[i % 3]}
+                        fill={P.trees[k]}
                       />
                     ))
-                  : trees.map((x, i) => {
+                  : trees.map(({ x, k: i }) => {
                       const h = 150 + ((i * 37) % 60);
                       return (
-                        <g key={i} transform={`translate(${x} ${groundY})`}>
+                        <g key={x} transform={`translate(${x} ${groundY})`}>
                           <rect x={-5} y={-h * 0.45} width={10} height={h * 0.45} fill={P.trunk} />
                           <ellipse cx={0} cy={-h * 0.62} rx={38 + (i % 3) * 6} ry={h * 0.32} fill={P.trees[i % 3]} />
                         </g>
@@ -293,15 +346,15 @@ export default function MonitorView({
 
             {/* String lights → bokeh */}
             <g>
-              {lights.map((l, i) => {
-                const cx = VB_W / 2 + l.x * lightScale;
+              {lights.map((l) => {
+                const cx = VB_W / 2 + (l.x - camX) * lightScale;
                 const cy = VB_H / 2 + l.y * lightScale;
                 const sharpR = Math.max(1.2 * lightScale, 0.6);
                 const r = Math.max(sharpR, lightBlur / 2);
                 const opacity =
                   Math.max(0.45, Math.min(1, (sharpR / r) * 2.2)) * P.lightsOpacity;
                 return (
-                  <circle key={i} cx={cx} cy={cy} r={r} fill={`url(#mon-bokeh-${i % P.lights.length})`} opacity={opacity} />
+                  <circle key={l.k} cx={cx} cy={cy} r={r} fill={`url(#mon-bokeh-${posMod(l.k, P.lights.length)})`} opacity={opacity} />
                 );
               })}
             </g>
@@ -323,7 +376,7 @@ export default function MonitorView({
             {/* Foreground branch at the left edge */}
             <g filter="url(#mon-b-branch)">
               <g transform={layer(branchDist)}>
-                <g transform={`translate(${-halfWidthAt(branchDist)} ${-frameHeightAt(branchDist) * 0.18}) scale(${frameHeightAt(branchDist) / 60})`}>
+                <g transform={`translate(${camX - halfWidthAt(branchDist)} ${-frameHeightAt(branchDist) * 0.18}) scale(${frameHeightAt(branchDist) / 60})`}>
                   <path d="M-4 18 Q8 10 16 4" stroke={P.indoor ? "#7a6a52" : "#3b2f22"} strokeWidth={1.2} fill="none" />
                   {[0, 1, 2, 3, 4].map((i) => (
                     <ellipse key={i} cx={2 + i * 3.2} cy={15 - i * 2.6} rx={3.4} ry={1.5} transform={`rotate(${-30 + i * 9} ${2 + i * 3.2} ${15 - i * 2.6})`} fill={P.leaves[i % 2]} />
@@ -346,7 +399,11 @@ export default function MonitorView({
             </g>
 
             {/* AF box */}
-            {focusBox.w < VB_W * 1.2 && (
+            {focusBox.w < VB_W * 1.2 &&
+              focusBox.x + focusBox.w > 0 &&
+              focusBox.x < VB_W &&
+              focusBox.y + focusBox.h > 0 &&
+              focusBox.y < VB_H && (
               <rect
                 x={focusBox.x}
                 y={focusBox.y}
