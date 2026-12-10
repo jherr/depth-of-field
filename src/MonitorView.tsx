@@ -8,6 +8,10 @@ import type { ScenePalette } from "./lighting";
 
 const VB_W = 300;
 const VB_H = 200;
+// The preview is a small thumbnail of the frame, so true-to-scale blur discs
+// are only a few pixels wide and aperture changes are hard to see. Scale the
+// drawn blur up so wide apertures give obvious bokeh and small ones stay crisp.
+const BOKEH_GAIN = 3;
 const LIGHTS_HEIGHT = 90; // string lights ~2.3 m above the ground
 
 type Props = {
@@ -81,7 +85,7 @@ export default function MonitorView({
     if (dMM <= f) return 0;
     const bMM = (f * f * Math.abs(xMM - dMM)) / (aperture * xMM * (dMM - f));
     if (bMM <= cocMM) return 0;
-    return Math.min((bMM / sensorHeightMM) * VB_H, 80);
+    return Math.min((bMM / sensorHeightMM) * VB_H * BOKEH_GAIN, 120);
   };
 
   // Scene layout (relative to the subject so it stays in frame)
@@ -110,7 +114,7 @@ export default function MonitorView({
 
   const layer = (dist: number) =>
     `translate(${VB_W / 2} ${VB_H / 2}) scale(${scaleAt(dist)})`;
-  const stdDev = (dist: number) => blurAt(dist) / 2.5;
+  const stdDev = (dist: number) => blurAt(dist) / 2;
 
   // Trees across the frame
   const treeHalfW = halfWidthAt(treesDist) + 80;
@@ -295,7 +299,7 @@ export default function MonitorView({
                 const sharpR = Math.max(1.2 * lightScale, 0.6);
                 const r = Math.max(sharpR, lightBlur / 2);
                 const opacity =
-                  Math.max(0.25, Math.min(1, (sharpR / r) * 2.2)) * P.lightsOpacity;
+                  Math.max(0.45, Math.min(1, (sharpR / r) * 2.2)) * P.lightsOpacity;
                 return (
                   <circle key={i} cx={cx} cy={cy} r={r} fill={`url(#mon-bokeh-${i % P.lights.length})`} opacity={opacity} />
                 );
