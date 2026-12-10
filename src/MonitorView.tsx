@@ -45,7 +45,6 @@ type Props = {
   noise: number; // 0..1 grain strength
   shutterLabel: string;
   isoLabel: string;
-  recording?: boolean;
   cpl?: number; // 0..1 polariser effect
   uv?: boolean;
   filterTag?: string;
@@ -74,7 +73,6 @@ export default function MonitorView({
   noise,
   shutterLabel,
   isoLabel,
-  recording,
   cpl = 0,
   uv = false,
   filterTag = "",
@@ -457,15 +455,9 @@ export default function MonitorView({
               </text>
             )}
             {filterTag && (
-              <text x={5} y={recording ? 20 : 10} fill="#9fd8ff" fontSize={6} stroke="#000" strokeWidth={0.25} fontFamily="ui-monospace, Menlo, monospace">
+              <text x={5} y={10} fill="#9fd8ff" fontSize={6} stroke="#000" strokeWidth={0.25} fontFamily="ui-monospace, Menlo, monospace">
                 {filterTag}
               </text>
-            )}
-            {recording && (
-              <g fontFamily="ui-monospace, Menlo, monospace">
-                <circle cx={9} cy={8} r={3} fill="#ff3b3b" />
-                <text x={15} y={10.5} fill="#fff" fontSize={7} stroke="#000" strokeWidth={0.25}>REC</text>
-              </g>
             )}
             {Math.abs(exposureDelta) >= 0.15 && (
               <text x={VB_W - 5} y={9} fill={Math.abs(exposureDelta) > 3 ? "#ff7a7a" : "#fff"} fontSize={7} textAnchor="end" fontFamily="ui-monospace, Menlo, monospace" stroke="#000" strokeWidth={0.25}>
