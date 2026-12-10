@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import {
   Slider,
   SliderTrack,
@@ -25,8 +25,8 @@ import {
   Tooltip,
   Checkbox,
 } from "@chakra-ui/react";
-import { TbRuler, TbAperture, TbZoomIn, TbUser } from "react-icons/tb";
-import { FiGithub, FiCamera, FiSun, FiMoon } from "react-icons/fi";
+import { TbRuler, TbAperture, TbZoomIn, TbUser, TbArrowsVertical } from "react-icons/tb";
+import { FiCamera, FiSun, FiMoon } from "react-icons/fi";
 import { toImperial, toMetric } from "./utils/units";
 import { buildNativeSelectStyles } from "./selectStyles";
 import { BRANDS, CAMERAS, lensesForCamera, maxApertureAt, logProfilesFor } from "./gear";
@@ -34,6 +34,23 @@ import { DICT, LANGUAGES, fill, loadLang, saveLang, type Lang } from "./i18n";
 
 import PhotographyGraphic, { SUBJECTS } from "./PhotographyGraphic";
 import MonitorView from "./MonitorView";
+import Joystick from "./Joystick";
+import {
+  captureSvg,
+  deletePhoto,
+  loadPhotos,
+  newPhotoId,
+  playShutterSound,
+  savePhoto,
+  type Photo,
+} from "./photos";
+import {
+  PhotoViewer,
+  PhotoGallery,
+  ShutterBar,
+  type PhotoItem,
+  type PhotoLabels,
+} from "./Photos";
 import {
   SCENES,
   SHUTTER_SPEEDS,
@@ -43,19 +60,10 @@ import {
   formatShutter,
   cameraEV,
   correctShutter,
-  nearestShutter,
   whiteBalanceKelvin,
   colorCast,
-  VIDEO_SYSTEMS,
-  type VideoSystem,
-  videoShutters,
-  shutter180,
-  isFlickerSafe,
-  autoIso,
   ND_FILTERS,
   CPL_LOSS,
-  pickNd,
-  nearestIso,
 } from "./lighting";
 
 import Telephoto from "./assets/100-400.png";
@@ -190,6 +198,25 @@ const COMMON_SETUPS: {
 
 const SYSTEMS = ["Metric", "Imperial"] as const;
 
+const SOUND_KEY = "dof-shutter-sound";
+function loadSoundPref() {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+// Camera (lens) height above the ground, in inches.
+const CAMERA_HEIGHT_MIN = 6;
+const CAMERA_HEIGHT_MAX = 120;
+const CAMERA_HEIGHT_DEFAULT = 60;
+// Sideways camera position (truck), in inches; + = to the right.
+const CAMERA_OFFSET_MAX = 120;
+// Joystick speed at full deflection, in frame-heights (at the subject) per
+// second, so the subject crosses the frame at the same pace for any lens.
+const JOYSTICK_FRAMES_PER_SEC = 0.6;
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
@@ -197,6 +224,48 @@ function clamp(value: number, min: number, max: number) {
 function App() {
   const [distanceToSubjectInInches, setDistanceToSubjectInInches] =
     useState(72);
+  const [cameraHeightInInches, setCameraHeightInInches] = useState(
+    CAMERA_HEIGHT_DEFAULT
+  );
+  const [cameraOffsetInches, setCameraOffsetInches] = useState(0);
+
+  // ── Photos taken with the shutter button
+  const monitorSvgRef = useRef<SVGSVGElement>(null);
+  const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [flashKey, setFlashKey] = useState(0);
+  const [shooting, setShooting] = useState(false);
+  const [shutterSound, setShutterSound] = useState(loadSoundPref);
+  useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
+    loadPhotos().then((list) => {
+      if (!alive) return;
+      const items = list.map((p) => {
+        const url = URL.createObjectURL(p.blob);
+        urls.push(url);
+        return { ...p, url };
+      });
+      // keep any shots taken while the store was loading
+      setPhotos((prev) => [...items, ...prev.filter((x) => !items.some((i) => i.id === x.id))]);
+    });
+    return () => {
+      alive = false;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, []);
+  // Move the camera by (dx right, dy up) inches, within its limits.
+  const moveCamera = (dx: number, dy: number) => {
+    if (dx)
+      setCameraOffsetInches((v) =>
+        clamp(v + dx, -CAMERA_OFFSET_MAX, CAMERA_OFFSET_MAX)
+      );
+    if (dy)
+      setCameraHeightInInches((v) =>
+        clamp(v + dy, CAMERA_HEIGHT_MIN, CAMERA_HEIGHT_MAX)
+      );
+  };
   const [focalLengthInMillimeters, setFocalLengthInMillimeters] = useState(50);
   const [aperture, setAperture] = useState(1.8);
   const [subject, setSubject] = useState("Human");
@@ -360,12 +429,6 @@ const cropFactor = isCustomSensor
   const [iso, setIso] = useState(100);
   const [wbMode, setWbMode] = useState<WbMode>("auto");
   const [wbManualK, setWbManualK] = useState(5500);
-  const [shootMode, setShootMode] = useState<"photo" | "video">("photo");
-  const [vSystem, setVSystem] = useState<VideoSystem>("PAL");
-  const [fps, setFps] = useState(25);
-  const [vShutter, setVShutter] = useState(1 / 50);
-  const [isoAuto, setIsoAuto] = useState(true);
-  const isVideo = shootMode === "video";
   const [ndId, setNdId] = useState("none");
   const [vndStops, setVndStops] = useState(3);
   const [cplOn, setCplOn] = useState(false);
@@ -387,45 +450,13 @@ const cropFactor = isCustomSensor
   const logProfile = logProfiles.find((p) => p.id === profileId);
   const isLog = !!logProfile;
   const minIso = logProfile ? logProfile.minIso : 100;
-  const shutter = isVideo
-    ? vShutter
-    : expMode === "A"
+  const shutter =
+    expMode === "A"
     ? clamp(correctShutter(sceneEV, aperture, iso), 1 / 8000, 30)
     : shutterM;
-  const autoIsoResult = autoIso(sceneEV, aperture, shutter, minIso);
-  const useAutoIso = isVideo && isoAuto;
-  const effIso = useAutoIso ? autoIsoResult.iso : Math.max(iso, minIso);
-  const isoLabel = useAutoIso ? `AUTO ${autoIsoResult.display}` : String(iso);
+  const effIso = Math.max(iso, minIso);
+  const isoLabel = String(iso);
   const exposureDelta = sceneEV - cameraEV(aperture, shutter, effIso);
-  const mainsHz = VIDEO_SYSTEMS[vSystem].mainsHz;
-  const flickerRisk =
-    isVideo && scene.palette.indoor && !isFlickerSafe(shutter, mainsHz);
-  const ideal180 = shutter180(vSystem, fps);
-  const autoExposeNow = () => {
-    // light available before any ND (CPL stays as chosen)
-    const baseEV = scene.ev + lightBoost - (cplOn ? CPL_LOSS : 0);
-    if (isVideo) {
-      const over = baseEV - cameraEV(aperture, shutter, 100);
-      const nd = pickNd(over);
-      setNdId(nd.id);
-      if (!isoAuto) setIso(nearestIso(100 * Math.pow(2, nd.stops - over), minIso));
-      return;
-    }
-    let ev = baseEV - (ndId === "vnd" ? vndStops : ndFilter.stops);
-    let t = correctShutter(ev, aperture, iso);
-    if (t < 1 / 8000) {
-      const nd = pickNd(Math.log2(1 / 8000 / t) + ndStops);
-      setNdId(nd.id);
-      ev = baseEV - nd.stops;
-      t = correctShutter(ev, aperture, iso);
-    }
-    setShutterM(nearestShutter(t));
-  };
-  const changeVideo = (sys: VideoSystem, rate: number) => {
-    setVSystem(sys);
-    setFps(rate);
-    setVShutter(shutter180(sys, rate));
-  };
   const wbK = whiteBalanceKelvin(wbMode, lightK, wbManualK);
   const cast = colorCast(lightK, wbK);
   const grain = Math.min(
@@ -433,7 +464,7 @@ const cropFactor = isCustomSensor
     Math.max(0, Math.log2(effIso / 100)) * 0.045 * Math.sqrt(cropFactor)
   );
   const shakeLimit = Math.round(focalLengthInMillimeters * cropFactor);
-  const hasShakeRisk = !isVideo && shutter > 1 / shakeLimit;
+  const hasShakeRisk = shutter > 1 / shakeLimit;
   const selectScene = (id: string) => {
     setSceneId(id);
     const sc = SCENES.find((x) => x.id === id);
@@ -449,11 +480,73 @@ const cropFactor = isCustomSensor
   const graphicTextColor = useColorModeValue("#1A202C", "#F7FAFC");
   const nativeSelectStyles = buildNativeSelectStyles(colorMode);
 
+  const photoLabels: PhotoLabels = {
+    photos: t.photos,
+    gallery: t.gallery,
+    takePhoto: t.takePhoto,
+    noPhotos: t.noPhotos,
+    deletePhoto: t.deletePhoto,
+    confirmDelete: t.confirmDelete,
+    download: t.download,
+    close: t.close,
+    previous: t.previous,
+    next: t.next,
+    shutterSound: t.shutterSound,
+  };
+
+  const takePhoto = async () => {
+    const svg = monitorSvgRef.current;
+    if (!svg || shooting) return;
+    setShooting(true);
+    setFlashKey((k) => k + 1);
+    if (shutterSound) playShutterSound();
+    try {
+      const blob = await captureSvg(svg);
+      const photo: Photo = {
+        id: newPhotoId(),
+        createdAt: Date.now(),
+        blob,
+        meta: {
+          focalLength: Math.round(focalLengthInMillimeters),
+          aperture,
+          shutter: formatShutter(shutter),
+          iso: isoLabel,
+          distance: convertUnits(distanceToSubjectInInches, 0),
+          gear:
+            [camera && `${camera.brand} ${camera.model}`, lens && `${lens.maker} ${lens.name}`]
+              .filter(Boolean)
+              .join(" · ") || undefined,
+        },
+      };
+      setPhotos((prev) => [...prev, { ...photo, url: URL.createObjectURL(blob) }]);
+      await savePhoto(photo);
+    } catch (err) {
+      console.error("Could not take photo", err);
+    } finally {
+      setShooting(false);
+    }
+  };
+
+  const removePhoto = (id: string) => {
+    const idx = photos.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    URL.revokeObjectURL(photos[idx].url);
+    const rest = photos.filter((p) => p.id !== id);
+    setPhotos(rest);
+    setViewerIndex(rest.length ? Math.min(idx, rest.length - 1) : null);
+    void deletePhoto(id);
+  };
+
   const labelStyles = {
     mt: "2",
     ml: "-2.5",
     fontSize: "sm",
   };
+
+  const cameraHeightMarks =
+    system === "Imperial"
+      ? [24, 48, 72, 96, 120].map((v) => ({ value: v, label: `${v / 12}'` }))
+      : [1, 2, 3].map((m) => ({ value: m * 39.3701, label: `${m}m` }));
 
   const distanceMarks = useMemo(() => {
     if (system === "Imperial") {
@@ -532,6 +625,10 @@ const cropFactor = isCustomSensor
           aperture={aperture}
           system={system}
           verticalFieldOfView={verticalFieldOfView}
+          cameraHeight={cameraHeightInInches}
+          minCameraHeight={CAMERA_HEIGHT_MIN}
+          maxCameraHeight={CAMERA_HEIGHT_MAX}
+          onChangeCameraHeight={setCameraHeightInInches}
           textColor={graphicTextColor}
           onChangeDistance={(val) => setDistanceToSubjectInInches(val)}
         />
@@ -749,6 +846,44 @@ const cropFactor = isCustomSensor
                 step={1}
               >
                 {distanceMarks.map(({ label, value }) => (
+                  <SliderMark key={value} value={value} {...labelStyles}>
+                    {label}
+                  </SliderMark>
+                ))}
+                <SliderTrack>
+                  <SliderFilledTrack />
+                </SliderTrack>
+                <SliderThumb />
+              </Slider>
+            </Box>
+          </Flex>
+        </Box>
+
+        {/* Camera Height */}
+        <Box pt={6}>
+          <Flex gap={2} align="center">
+            <Flex w="20%" justify="flex-end" align="center" gap={1.5} direction="column">
+              <Flex align="center" gap={1.5}>
+                <Icon as={TbArrowsVertical} boxSize={4} color={mutedText} />
+                <Text fontSize="sm" textAlign="right">
+                  {t.cameraHeight} ({system === "Imperial" ? "ft" : "m"})
+                </Text>
+              </Flex>
+              <Text display={{ base: "block", xl: "none" }} fontSize="xs" color={mutedText}>
+                {convertUnits(cameraHeightInInches, 1)}
+              </Text>
+            </Flex>
+            <Box flexGrow={1}>
+              <Slider
+                aria-label="camera height"
+                colorScheme="blue"
+                value={cameraHeightInInches}
+                onChange={(val: number) => setCameraHeightInInches(val)}
+                min={CAMERA_HEIGHT_MIN}
+                max={CAMERA_HEIGHT_MAX}
+                step={1}
+              >
+                {cameraHeightMarks.map(({ label, value }) => (
                   <SliderMark key={value} value={value} {...labelStyles}>
                     {label}
                   </SliderMark>
@@ -1021,22 +1156,23 @@ const cropFactor = isCustomSensor
           </Wrap>
         </Box>
 
-        {/* GitHub Footer */}
-        <Box pt={2} pb={6} textAlign="center">
-          <Button
-            as="a"
-            href="https://github.com/jherr/depth-of-field"
-            target="_blank"
-            rel="noreferrer"
-            size="sm"
-            variant="ghost"
-            leftIcon={<Icon as={FiGithub} />}
-            color={mutedText}
-            _hover={{ color: colorMode === "dark" ? "gray.200" : "gray.800" }}
-          >
-            {t.github}
-          </Button>
-        </Box>
+        <PhotoGallery
+          isOpen={galleryOpen}
+          onClose={() => setGalleryOpen(false)}
+          photos={photos}
+          onOpen={setViewerIndex}
+          labels={photoLabels}
+        />
+        <PhotoViewer
+          photos={photos}
+          index={viewerIndex}
+          onIndex={setViewerIndex}
+          onClose={() => setViewerIndex(null)}
+          onDelete={removePhoto}
+          labels={photoLabels}
+          locale={lang}
+        />
+
       </Box>
       </Box>
       <Box
@@ -1053,6 +1189,11 @@ const cropFactor = isCustomSensor
           focalLength={focalLengthInMillimeters}
           aperture={aperture}
           distanceInInches={distanceToSubjectInInches}
+          cameraHeightInInches={cameraHeightInInches}
+          cameraOffsetInches={cameraOffsetInches}
+          onDragSubject={(dx, dy) => moveCamera(-dx, dy)}
+          svgRef={monitorSvgRef}
+          flashKey={flashKey}
           sensorHeightMM={sensorHeight}
           cocMM={circleOfConfusionInMillimeters}
           subject={subject as keyof typeof SUBJECTS}
@@ -1063,15 +1204,82 @@ const cropFactor = isCustomSensor
           exposureDelta={exposureDelta}
           cast={cast}
           noise={grain}
-          shutterLabel={isVideo ? `${fps}p ${formatShutter(shutter)}` : formatShutter(shutter)}
+          shutterLabel={formatShutter(shutter)}
           isoLabel={isoLabel}
-          recording={isVideo}
           cpl={cplEffect}
           uv={uvOn}
           filterTag={filterTag}
           logView={isLog && !lutPreview}
           profileTag={isLog ? `${logProfile!.name}${lutPreview ? " + LUT" : ""}` : ""}
         />
+
+        <ShutterBar
+          latest={photos[photos.length - 1]}
+          count={photos.length}
+          busy={shooting}
+          sound={shutterSound}
+          onToggleSound={() =>
+            setShutterSound((on) => {
+              try {
+                localStorage.setItem(SOUND_KEY, on ? "off" : "on");
+              } catch {
+                /* storage unavailable */
+              }
+              return !on;
+            })
+          }
+          onShoot={takePhoto}
+          onOpenGallery={() => setGalleryOpen(true)}
+          labels={photoLabels}
+        />
+
+        {/* Camera position joystick */}
+        <Flex mt={4} gap={4} align="center" bg={cardBg} border="1px" borderColor={borderColor} rounded="lg" p={3}>
+          <Joystick
+            label={t.cameraPosition}
+            onMove={(x, y, dt) => {
+              // squared response: small pushes give fine control
+              const frameH =
+                (distanceToSubjectInInches * sensorHeight) /
+                focalLengthInMillimeters;
+              const v =
+                clamp(frameH * JOYSTICK_FRAMES_PER_SEC, 2, 60) *
+                Math.hypot(x, y) *
+                dt;
+              moveCamera(x * v, y * v);
+            }}
+          />
+          <Box flex="1" minW={0}>
+            <Text fontSize="xs" fontWeight="semibold" color={mutedText} textTransform="uppercase" letterSpacing="wider" mb={1}>
+              {t.cameraPosition}
+            </Text>
+            <Text fontSize="sm">
+              ↔{" "}
+              {Math.round(cameraOffsetInches) === 0
+                ? "0"
+                : `${convertUnits(Math.abs(cameraOffsetInches), 0)} ${
+                    cameraOffsetInches < 0 ? t.left : t.right
+                  }`}
+            </Text>
+            <Text fontSize="sm">
+              ↕ {convertUnits(cameraHeightInInches, 0)}
+            </Text>
+            <Text fontSize="xs" color={mutedText} mt={1}>
+              {t.panHint}
+            </Text>
+            <Button
+              size="xs"
+              variant="outline"
+              mt={2}
+              onClick={() => {
+                setCameraOffsetInches(0);
+                setCameraHeightInInches(CAMERA_HEIGHT_DEFAULT);
+              }}
+            >
+              {t.centre}
+            </Button>
+          </Box>
+        </Flex>
 
         {/* Light & exposure controls */}
         <Box mt={4} bg={cardBg} border="1px" borderColor={borderColor} rounded="lg" p={3}>
@@ -1110,67 +1318,6 @@ const cropFactor = isCustomSensor
           <Text fontSize="xs" fontWeight="semibold" color={mutedText} textTransform="uppercase" letterSpacing="wider" mb={2}>
             {t.cameraSettings}
           </Text>
-          <Flex gap={2} mb={3}>
-            {(["photo", "video"] as const).map((m) => (
-              <Button key={m} size="sm" flex={1} colorScheme={m === "video" ? "red" : "blue"}
-                variant={shootMode === m ? "solid" : "outline"} onClick={() => setShootMode(m)}>
-                {m === "photo" ? `📷 ${t.photo}` : `🎬 ${t.video}`}
-              </Button>
-            ))}
-          </Flex>
-          {isVideo ? (
-            <>
-              <SimpleGrid columns={2} spacing={2}>
-                <Box>
-                  <Text fontSize="xs" color={mutedText}>{t.videoSystem}</Text>
-                  <Select size="sm" value={vSystem} onChange={(e) => {
-                      const sys = e.target.value as VideoSystem;
-                      changeVideo(sys, VIDEO_SYSTEMS[sys].fps[0]);
-                    }}
-                    bg={nativeSelectStyles.bg} color={nativeSelectStyles.color} borderColor={nativeSelectStyles.borderColor} iconColor={nativeSelectStyles.iconColor} sx={nativeSelectStyles.sx}>
-                    <option value="PAL">PAL (50 Hz)</option>
-                    <option value="NTSC">NTSC (60 Hz)</option>
-                  </Select>
-                </Box>
-                <Box>
-                  <Text fontSize="xs" color={mutedText}>{t.frameRate}</Text>
-                  <Select size="sm" value={String(fps)} onChange={(e) => changeVideo(vSystem, Number(e.target.value))}
-                    bg={nativeSelectStyles.bg} color={nativeSelectStyles.color} borderColor={nativeSelectStyles.borderColor} iconColor={nativeSelectStyles.iconColor} sx={nativeSelectStyles.sx}>
-                    {VIDEO_SYSTEMS[vSystem].fps.map((f) => (
-                      <option key={f} value={String(f)}>{f === 24 ? "24p (23.98)" : `${f}p`}</option>
-                    ))}
-                  </Select>
-                </Box>
-                <Box>
-                  <Text fontSize="xs" color={mutedText}>{t.shutter}</Text>
-                  <Select size="sm" value={String(vShutter)} onChange={(e) => setVShutter(Number(e.target.value))}
-                    bg={nativeSelectStyles.bg} color={nativeSelectStyles.color} borderColor={nativeSelectStyles.borderColor} iconColor={nativeSelectStyles.iconColor} sx={nativeSelectStyles.sx}>
-                    {videoShutters(vSystem, fps).map((v) => (
-                      <option key={v} value={String(v)}>{formatShutter(v)}</option>
-                    ))}
-                  </Select>
-                </Box>
-                <Box>
-                  <Text fontSize="xs" color={mutedText}>ISO</Text>
-                  <Select size="sm" value={isoAuto ? "auto" : String(Math.max(iso, minIso))}
-                    onChange={(e) => {
-                      if (e.target.value === "auto") setIsoAuto(true);
-                      else { setIsoAuto(false); setIso(Number(e.target.value)); }
-                    }}
-                    bg={nativeSelectStyles.bg} color={nativeSelectStyles.color} borderColor={nativeSelectStyles.borderColor} iconColor={nativeSelectStyles.iconColor} sx={nativeSelectStyles.sx}>
-                    <option value="auto">{t.isoAuto}</option>
-                    {[...new Set([minIso, ...ISOS.filter((v) => v >= minIso)])].map((v) => (
-                      <option key={v} value={String(v)}>{v}</option>
-                    ))}
-                  </Select>
-                </Box>
-              </SimpleGrid>
-              <Text fontSize="xs" color={Math.abs(Math.log2(shutter / ideal180)) < 0.2 ? "green.500" : mutedText} mt={2}>
-                {Math.abs(Math.log2(shutter / ideal180)) < 0.2 ? "✓ " : ""}{fill(t.rule180, Math.round(1 / ideal180))}
-              </Text>
-            </>
-          ) : (
-          <>
           <RadioGroup value={expMode} onChange={(v) => setExpMode(v as "M" | "A")}>
             <Stack direction="row" spacing={4}>
               <Radio value="M" size="sm">{t.modeM}</Radio>
@@ -1201,8 +1348,6 @@ const cropFactor = isCustomSensor
               </Select>
             </Box>
           </SimpleGrid>
-          </>
-          )}
           <Text fontSize="xs" color={mutedText} mt={2}>{t.profile}</Text>
           <Select size="sm" value={isLog ? profileId : "standard"} onChange={(e) => setProfileId(e.target.value)}
             bg={nativeSelectStyles.bg} color={nativeSelectStyles.color} borderColor={nativeSelectStyles.borderColor} iconColor={nativeSelectStyles.iconColor} sx={nativeSelectStyles.sx}>
@@ -1275,22 +1420,7 @@ const cropFactor = isCustomSensor
             <Text fontSize="xs" color={mutedText} mt={2}>{fill(t.filterLoss, Math.round(filterStops * 10) / 10)}</Text>
           )}
 
-          {(isVideo || expMode === "M") && (
-            <Button size="xs" mt={3} variant="outline" colorScheme="teal" w="100%"
-              onClick={autoExposeNow}>
-              {t.autoExpose}
-            </Button>
-          )}
-          {flickerRisk && (
-            <Badge mt={2} colorScheme="orange" variant="subtle" fontSize="xs" whiteSpace="normal" textTransform="none" display="block" px={2} py={1} rounded="md">
-              {fill(t.flicker, vSystem === "PAL" ? "1/50, 1/100" : "1/60, 1/120", mainsHz)}
-            </Badge>
-          )}
-          {useAutoIso && autoIsoResult.atLimit && (
-            <Badge mt={2} colorScheme="red" variant="subtle" fontSize="xs" whiteSpace="normal" textTransform="none" display="block" px={2} py={1} rounded="md">
-              {fill(t.isoLimit, autoIsoResult.display)}
-            </Badge>
-          )}
+
           {hasShakeRisk && (
             <Badge mt={2} colorScheme="orange" variant="subtle" fontSize="xs" whiteSpace="normal" textTransform="none" display="block" px={2} py={1} rounded="md">
               {fill(t.shake, shakeLimit)}
