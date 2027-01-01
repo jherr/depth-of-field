@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Box, Text, useColorModeValue } from "@chakra-ui/react";
+import { keyframes } from "@emotion/react";
 import { SUBJECTS } from "./PhotographyGraphic";
 import type { ScenePalette } from "./lighting";
 
@@ -8,12 +9,30 @@ import type { ScenePalette } from "./lighting";
 
 const VB_W = 300;
 const VB_H = 200;
-const EYE_HEIGHT = 60; // camera held at ~1.5 m
+// The preview is a small thumbnail of the frame, so true-to-scale blur discs
+// are only a few pixels wide and aperture changes are hard to see. Scale the
+// drawn blur up so wide apertures give obvious bokeh and small ones stay crisp.
+const BOKEH_GAIN = 3;
+
+const flashAnim = keyframes`
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+`;
+const LIGHTS_HEIGHT = 90; // string lights ~2.3 m above the ground
 
 type Props = {
   focalLength: number; // mm
   aperture: number;
   distanceInInches: number;
+  cameraHeightInInches: number; // lens height above the ground (camera kept level)
+  cameraOffsetInches?: number; // sideways camera position, + = to the right
+  /** Drag on the picture: subject should follow the pointer by (dx, dy)
+   *  inches at the subject plane (+x right, +y down on screen). */
+  onDragSubject?: (dxInches: number, dyInches: number) => void;
+  /** Ref to the monitor's <svg>, e.g. to capture a photo of it. */
+  svgRef?: React.RefObject<SVGSVGElement>;
+  /** Increment to play the shutter flash. */
+  flashKey?: number;
   sensorHeightMM: number;
   cocMM: number;
   subject: keyof typeof SUBJECTS;
@@ -26,7 +45,6 @@ type Props = {
   noise: number; // 0..1 grain strength
   shutterLabel: string;
   isoLabel: string;
-  recording?: boolean;
   cpl?: number; // 0..1 polariser effect
   uv?: boolean;
   filterTag?: string;
@@ -38,6 +56,11 @@ export default function MonitorView({
   focalLength,
   aperture,
   distanceInInches,
+  cameraHeightInInches,
+  cameraOffsetInches = 0,
+  onDragSubject,
+  svgRef: externalSvgRef,
+  flashKey = 0,
   sensorHeightMM,
   cocMM,
   subject,
@@ -50,7 +73,6 @@ export default function MonitorView({
   noise,
   shutterLabel,
   isoLabel,
-  recording,
   cpl = 0,
   uv = false,
   filterTag = "",
@@ -79,7 +101,7 @@ export default function MonitorView({
     if (dMM <= f) return 0;
     const bMM = (f * f * Math.abs(xMM - dMM)) / (aperture * xMM * (dMM - f));
     if (bMM <= cocMM) return 0;
-    return Math.min((bMM / sensorHeightMM) * VB_H, 80);
+    return Math.min((bMM / sensorHeightMM) * VB_H * BOKEH_GAIN, 120);
   };
 
   // Scene layout (relative to the subject so it stays in frame)
@@ -88,6 +110,14 @@ export default function MonitorView({
   const treesDist = d + 180; // trees ~4.5 m behind
   const hillsDist = 4000;
   const branchDist = Math.max(d * 0.4, 14);
+
+  // World y is measured downward from the lens axis, so the ground sits at
+  // +groundY. A level camera keeps the horizon at frame centre.
+  const groundY = cameraHeightInInches;
+  // The camera trucks sideways; the scene shifts the opposite way. World x
+  // is measured from the camera's starting line, so objects keep their place.
+  const camX = cameraOffsetInches;
+  const posMod = (n: number, m: number) => ((n % m) + m) % m;
 
   const SubjectGraphic = SUBJECTS[subject].graphic;
   const subjRef = useRef<SVGGElement>(null);
@@ -103,32 +133,63 @@ export default function MonitorView({
   }, [subject]);
 
   const layer = (dist: number) =>
-    `translate(${VB_W / 2} ${VB_H / 2}) scale(${scaleAt(dist)})`;
-  const stdDev = (dist: number) => blurAt(dist) / 2.5;
+    `translate(${VB_W / 2 - camX * scaleAt(dist)} ${VB_H / 2}) scale(${scaleAt(dist)})`;
+  const stdDev = (dist: number) => blurAt(dist) / 2;
 
   // Trees across the frame
   const treeHalfW = halfWidthAt(treesDist) + 80;
-  const trees: number[] = [];
-  for (let x = -treeHalfW; x <= treeHalfW && trees.length < 60; x += 70)
-    trees.push(x);
+  const trees: { x: number; k: number }[] = [];
+  for (
+    let k = Math.floor((camX - treeHalfW) / 70);
+    k * 70 <= camX + treeHalfW && trees.length < 60;
+    k++
+  )
+    trees.push({ x: k * 70, k: posMod(k, 3) });
 
   // String lights: bokeh discs drawn directly (radius grows with blur)
   const lightsHalfW = halfWidthAt(lightsDist) + 20;
   const lightScale = scaleAt(lightsDist);
   const lightBlur = blurAt(lightsDist);
-  const lights: { x: number; y: number }[] = [];
+  const lights: { x: number; y: number; k: number }[] = [];
   const step = Math.max(14, lightsHalfW / 30);
-  for (let x = -lightsHalfW; x <= lightsHalfW && lights.length < 160; x += step) {
+  for (
+    let k = Math.floor((camX - lightsHalfW) / step);
+    k * step <= camX + lightsHalfW && lights.length < 160;
+    k++
+  ) {
+    const x = k * step;
     const sag = 10 * Math.cos((x / 110) * Math.PI);
-    lights.push({ x, y: -30 + sag });
+    lights.push({ x, y: groundY - LIGHTS_HEIGHT + sag, k });
   }
 
   const subjectBlur = stdDev(d);
   const focusBox = {
-    x: VB_W / 2 - (bbox.w * scaleAt(d)) / 2 - 4,
-    y: VB_H / 2 + (EYE_HEIGHT - bbox.h) * scaleAt(d) - 4,
+    x: VB_W / 2 - (camX + bbox.w / 2) * scaleAt(d) - 4,
+    y: VB_H / 2 + (groundY - bbox.h) * scaleAt(d) - 4,
     w: bbox.w * scaleAt(d) + 8,
     h: bbox.h * scaleAt(d) * 0.35 + 8,
+  };
+
+  // Drag the picture to move the subject around the frame.
+  const innerSvgRef = useRef<SVGSVGElement>(null);
+  const svgRef = externalSvgRef ?? innerSvgRef;
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const onPointerDown = (evt: React.PointerEvent<SVGSVGElement>) => {
+    if (!onDragSubject) return;
+    dragRef.current = { x: evt.clientX, y: evt.clientY };
+    svgRef.current?.setPointerCapture?.(evt.pointerId);
+  };
+  const onPointerMove = (evt: React.PointerEvent<SVGSVGElement>) => {
+    const start = dragRef.current;
+    if (!start || !svgRef.current) return;
+    const vbPerPx = VB_W / svgRef.current.getBoundingClientRect().width;
+    const k = vbPerPx / scaleAt(d); // screen px -> inches at the subject plane
+    onDragSubject?.((evt.clientX - start.x) * k, (evt.clientY - start.y) * k);
+    dragRef.current = { x: evt.clientX, y: evt.clientY };
+  };
+  const endDrag = (evt: React.PointerEvent<SVGSVGElement>) => {
+    dragRef.current = null;
+    svgRef.current?.releasePointerCapture?.(evt.pointerId);
   };
 
   const frameBorder = useColorModeValue("gray.300", "gray.600");
@@ -155,9 +216,23 @@ export default function MonitorView({
         borderColor={frameBorder}
         shadow="md"
       >
+        <Box position="relative" borderRadius={4} overflow="hidden">
         <svg
+          ref={svgRef}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           viewBox={`0 0 ${VB_W} ${VB_H}`}
-          style={{ width: "100%", height: "auto", display: "block", borderRadius: 4 }}
+          style={{
+            width: "100%",
+            height: "auto",
+            display: "block",
+            borderRadius: 4,
+            cursor: onDragSubject ? "move" : undefined,
+            touchAction: onDragSubject ? "none" : undefined,
+            userSelect: "none",
+          }}
           role="img"
           aria-label={title}
         >
@@ -259,20 +334,20 @@ export default function MonitorView({
             <g filter="url(#mon-b-trees)">
               <g transform={layer(treesDist)}>
                 {P.indoor
-                  ? trees.map((x, i) => (
+                  ? trees.map(({ x, k }) => (
                       <rect
-                        key={i}
+                        key={x}
                         x={x - 35}
-                        y={EYE_HEIGHT - 300}
+                        y={groundY - 300}
                         width={36}
                         height={300}
-                        fill={P.trees[i % 3]}
+                        fill={P.trees[k]}
                       />
                     ))
-                  : trees.map((x, i) => {
+                  : trees.map(({ x, k: i }) => {
                       const h = 150 + ((i * 37) % 60);
                       return (
-                        <g key={i} transform={`translate(${x} ${EYE_HEIGHT})`}>
+                        <g key={x} transform={`translate(${x} ${groundY})`}>
                           <rect x={-5} y={-h * 0.45} width={10} height={h * 0.45} fill={P.trunk} />
                           <ellipse cx={0} cy={-h * 0.62} rx={38 + (i % 3) * 6} ry={h * 0.32} fill={P.trees[i % 3]} />
                         </g>
@@ -283,15 +358,15 @@ export default function MonitorView({
 
             {/* String lights → bokeh */}
             <g>
-              {lights.map((l, i) => {
-                const cx = VB_W / 2 + l.x * lightScale;
+              {lights.map((l) => {
+                const cx = VB_W / 2 + (l.x - camX) * lightScale;
                 const cy = VB_H / 2 + l.y * lightScale;
                 const sharpR = Math.max(1.2 * lightScale, 0.6);
                 const r = Math.max(sharpR, lightBlur / 2);
                 const opacity =
-                  Math.max(0.25, Math.min(1, (sharpR / r) * 2.2)) * P.lightsOpacity;
+                  Math.max(0.45, Math.min(1, (sharpR / r) * 2.2)) * P.lightsOpacity;
                 return (
-                  <circle key={i} cx={cx} cy={cy} r={r} fill={`url(#mon-bokeh-${i % P.lights.length})`} opacity={opacity} />
+                  <circle key={l.k} cx={cx} cy={cy} r={r} fill={`url(#mon-bokeh-${posMod(l.k, P.lights.length)})`} opacity={opacity} />
                 );
               })}
             </g>
@@ -300,7 +375,7 @@ export default function MonitorView({
             <g filter="url(#mon-b-subj)">
               <g transform={layer(d)}>
                 <g
-                  transform={`translate(${-(bbox.x + bbox.w / 2)} ${EYE_HEIGHT - (bbox.y + bbox.h)})`}
+                  transform={`translate(${-(bbox.x + bbox.w / 2)} ${groundY - (bbox.y + bbox.h)})`}
                   fill="#2d2a32"
                 >
                   <g ref={subjRef}>
@@ -313,7 +388,7 @@ export default function MonitorView({
             {/* Foreground branch at the left edge */}
             <g filter="url(#mon-b-branch)">
               <g transform={layer(branchDist)}>
-                <g transform={`translate(${-halfWidthAt(branchDist)} ${-frameHeightAt(branchDist) * 0.18}) scale(${frameHeightAt(branchDist) / 60})`}>
+                <g transform={`translate(${camX - halfWidthAt(branchDist)} ${-frameHeightAt(branchDist) * 0.18}) scale(${frameHeightAt(branchDist) / 60})`}>
                   <path d="M-4 18 Q8 10 16 4" stroke={P.indoor ? "#7a6a52" : "#3b2f22"} strokeWidth={1.2} fill="none" />
                   {[0, 1, 2, 3, 4].map((i) => (
                     <ellipse key={i} cx={2 + i * 3.2} cy={15 - i * 2.6} rx={3.4} ry={1.5} transform={`rotate(${-30 + i * 9} ${2 + i * 3.2} ${15 - i * 2.6})`} fill={P.leaves[i % 2]} />
@@ -327,6 +402,8 @@ export default function MonitorView({
               <rect x={0} y={0} width={VB_W} height={VB_H} filter="url(#mon-grain)" opacity={noise} style={{ mixBlendMode: "overlay" }} />
             )}
 
+            {/* On-screen overlays: shown on the monitor, left out of photos */}
+            <g data-hud="1">
             {/* Rule-of-thirds grid */}
             <g stroke="#fff" strokeOpacity={0.25} strokeWidth={0.4}>
               <line x1={VB_W / 3} y1={0} x2={VB_W / 3} y2={VB_H} />
@@ -336,7 +413,11 @@ export default function MonitorView({
             </g>
 
             {/* AF box */}
-            {focusBox.w < VB_W * 1.2 && (
+            {focusBox.w < VB_W * 1.2 &&
+              focusBox.x + focusBox.w > 0 &&
+              focusBox.x < VB_W &&
+              focusBox.y + focusBox.h > 0 &&
+              focusBox.y < VB_H && (
               <rect
                 x={focusBox.x}
                 y={focusBox.y}
@@ -374,15 +455,9 @@ export default function MonitorView({
               </text>
             )}
             {filterTag && (
-              <text x={5} y={recording ? 20 : 10} fill="#9fd8ff" fontSize={6} stroke="#000" strokeWidth={0.25} fontFamily="ui-monospace, Menlo, monospace">
+              <text x={5} y={10} fill="#9fd8ff" fontSize={6} stroke="#000" strokeWidth={0.25} fontFamily="ui-monospace, Menlo, monospace">
                 {filterTag}
               </text>
-            )}
-            {recording && (
-              <g fontFamily="ui-monospace, Menlo, monospace">
-                <circle cx={9} cy={8} r={3} fill="#ff3b3b" />
-                <text x={15} y={10.5} fill="#fff" fontSize={7} stroke="#000" strokeWidth={0.25}>REC</text>
-              </g>
             )}
             {Math.abs(exposureDelta) >= 0.15 && (
               <text x={VB_W - 5} y={9} fill={Math.abs(exposureDelta) > 3 ? "#ff7a7a" : "#fff"} fontSize={7} textAnchor="end" fontFamily="ui-monospace, Menlo, monospace" stroke="#000" strokeWidth={0.25}>
@@ -390,8 +465,22 @@ export default function MonitorView({
                 {exposureDelta.toFixed(1)} EV
               </text>
             )}
+            </g>
           </g>
         </svg>
+        {flashKey > 0 && (
+          <Box
+            key={flashKey}
+            position="absolute"
+            inset={0}
+            bg="white"
+            pointerEvents="none"
+            opacity={0}
+            animation={`${flashAnim} 260ms ease-out`}
+            sx={{ "@media (prefers-reduced-motion: reduce)": { animation: "none" } }}
+          />
+        )}
+        </Box>
       </Box>
       <Text fontSize="xs" color={muted} mt={2} textAlign="center">
         {caption}
